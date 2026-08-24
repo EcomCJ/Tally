@@ -64,18 +64,22 @@ function countdown(w) {
 function ringGauge(s) {
   const r5 = remPct(s.five_hour), rw = remPct(s.weekly), rm = s.monthly ? remPct(s.monthly) : 0;
   const C = 2 * Math.PI;
-  const arc = (r, pct, color, width, alpha) => {
+  const arc = (r, pct, color, width) => {
     const len = C * r;
-    return `<circle cx="52" cy="52" r="${r}" fill="none" stroke="${esc(color)}" stroke-opacity="${alpha}" stroke-width="${width}" stroke-linecap="round"
+    return `<circle cx="52" cy="52" r="${r}" fill="none" stroke="${esc(color)}" stroke-width="${width}" stroke-linecap="round"
       stroke-dasharray="${len.toFixed(2)}" stroke-dashoffset="${(len * (1 - pct / 100)).toFixed(2)}" transform="rotate(-90 52 52)"/>`;
   };
+  // Three distinct colors: inner = 5h (brightest), mid = week, outer = month.
+  const col5 = s.color;             // 5h  -> brand color
+  const colW = "#F5B84B";           // week -> amber
+  const colM = "#7aa2ff";           // month -> blue
   return `<svg class="ring" width="80" height="80" viewBox="0 0 104 104" aria-hidden="true">
     <circle cx="52" cy="52" r="34" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7"/>
     <circle cx="52" cy="52" r="27" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7"/>
     <circle cx="52" cy="52" r="20" fill="none" stroke="rgba(255,255,255,0.20)" stroke-width="8"/>
-    ${arc(34, rm, s.color, 7, 0.40)}
-    ${arc(27, rw, s.color, 7, 0.70)}
-    ${arc(20, r5, s.color, 8, 1.0)}
+    ${arc(34, rm, colM, 7)}
+    ${arc(27, rw, colW, 8)}
+    ${arc(20, r5, col5, 9)}
     <text x="52" y="61" text-anchor="middle" fill="#fff" font-size="22" font-weight="800">${r5}%</text>
   </svg>`;
 }
