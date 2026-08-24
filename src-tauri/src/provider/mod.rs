@@ -6,7 +6,7 @@
 // Credentials live in providers.json under the OS data dir (never printed).
 
 use anyhow::{anyhow, Result};
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -223,11 +223,6 @@ pub fn http_get_json(url: &str, api_key: &str) -> Result<serde_json::Value, Stri
     resp.into_json().map_err(|e| format!("响应不是 JSON: {e}"))
 }
 
-/// Timestamp seconds -> Utc DateTime.
-pub fn ts_to_utc(secs: Option<i64>) -> Option<DateTime<Utc>> {
-    secs.and_then(|s| Utc.timestamp_opt(s, 0).single())
-}
-
 pub fn money(currency: &str, v: f64) -> String {
     let sym = match currency {
         "CNY" | "RMB" => "¥",
@@ -417,10 +412,4 @@ fn mask(s: &str) -> String {
         return "••••".to_string();
     }
     format!("{}••••{}", &s[..4], &s[s.len() - 4..])
-}
-
-pub fn has_credentials(a: &AccountConfig) -> bool {
-    !a.api_key.trim().is_empty()
-        || !a.platform_token.trim().is_empty()
-        || (!a.access_key.trim().is_empty() && !a.secret_key.trim().is_empty())
 }
