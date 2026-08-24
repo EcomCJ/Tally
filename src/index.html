@@ -8,7 +8,7 @@
 <body class="strip-only theme-dark">
 
   <!-- ─── SINGLE-LINE THIN STRIP (docked just above the taskbar) ─── -->
-  <div class="strip glass" id="strip" data-drag>
+  <div class="strip glass" id="strip" data-tauri-drag-region>
     <div class="strip-track" id="stripTrack"></div>
     <div class="strip-summary" id="stripSummary">—</div>
     <div class="strip-btns">
@@ -20,7 +20,7 @@
 
   <!-- ─── SETTINGS PANEL (overlay) ─── -->
   <div class="settings glass" id="settings" style="display:none;">
-    <div class="settings-head" data-drag>
+    <div class="settings-head" data-tauri-drag-region>
       <h3 data-i18n="set.title">Settings</h3>
       <button class="iconbtn" id="btnSettingsBack" title="Back" data-i18n-title="title.back">←</button>
     </div>

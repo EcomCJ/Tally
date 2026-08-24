@@ -64,19 +64,19 @@ function countdown(w) {
 function ringGauge(s) {
   const r5 = remPct(s.five_hour), rw = remPct(s.weekly), rm = s.monthly ? remPct(s.monthly) : 0;
   const C = 2 * Math.PI;
-  const arc = (r, pct, color, width) => {
+  const arc = (r, pct, color, width, alpha) => {
     const len = C * r;
-    return `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round"
-      stroke-dasharray="${len.toFixed(2)}" stroke-dashoffset="${(len * (1 - pct / 100)).toFixed(2)}" transform="rotate(-90 50 50)"/>`;
+    return `<circle cx="52" cy="52" r="${r}" fill="none" stroke="${esc(color)}" stroke-opacity="${alpha}" stroke-width="${width}" stroke-linecap="round"
+      stroke-dasharray="${len.toFixed(2)}" stroke-dashoffset="${(len * (1 - pct / 100)).toFixed(2)}" transform="rotate(-90 52 52)"/>`;
   };
-  return `<svg class="ring" width="64" height="64" viewBox="0 0 100 100" aria-hidden="true">
-    <circle cx="50" cy="50" r="30" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="5"/>
-    <circle cx="50" cy="50" r="24" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="5"/>
-    <circle cx="50" cy="50" r="18" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="6"/>
-    ${arc(30, rm, esc(s.color) + "88", 5)}
-    ${arc(24, rw, esc(s.color) + "bb", 5)}
-    ${arc(18, r5, esc(s.color), 6)}
-    <text x="50" y="57" text-anchor="middle" fill="#fff" font-size="17" font-weight="700">${r5}%</text>
+  return `<svg class="ring" width="80" height="80" viewBox="0 0 104 104" aria-hidden="true">
+    <circle cx="52" cy="52" r="34" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7"/>
+    <circle cx="52" cy="52" r="27" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="7"/>
+    <circle cx="52" cy="52" r="20" fill="none" stroke="rgba(255,255,255,0.20)" stroke-width="8"/>
+    ${arc(34, rm, s.color, 7, 0.40)}
+    ${arc(27, rw, s.color, 7, 0.70)}
+    ${arc(20, r5, s.color, 8, 1.0)}
+    <text x="52" y="61" text-anchor="middle" fill="#fff" font-size="22" font-weight="800">${r5}%</text>
   </svg>`;
 }
 
@@ -144,11 +144,12 @@ function fit() {
     return;
   }
   void invoke("set_resizable", { resizable: false }).catch(() => {});
+  if (pinned) return; // pinned = frozen (no auto resize / auto-dock back)
   const track = el("stripTrack");
   const summary = el("stripSummary");
   const btns = document.querySelector(".strip-btns");
   const w = (track?.scrollWidth || 200) + (summary?.offsetWidth || 0) + (btns?.offsetWidth || 60) + 16;
-  void invoke("set_window_size", { width: Math.max(220, w), height: 52 }).catch(() => {});
+  void invoke("set_window_size", { width: Math.max(260, w), height: 92 }).catch(() => {});
   position();
 }
 function position() {
