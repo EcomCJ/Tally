@@ -7,6 +7,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt as AutoStartExt;
 
 mod account;
 mod claude;
@@ -15,6 +16,7 @@ mod history;
 mod oauth_errors;
 mod plans;
 mod pricing;
+mod provider;
 mod snapshot;
 mod updater;
 
@@ -98,6 +100,24 @@ fn resize_window(window: WebviewWindow, expanded: bool) -> Result<(), String> {
 #[tauri::command]
 fn set_window_size(window: WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     resize_preserving_right_anchor(&window, width, height).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Dock the strip just above the taskbar (bottom-right of the work area),
+/// keeping a small margin so it never covers the taskbar/tray.
+#[tauri::command]
+fn dock_shell_bottom_right(window: WebviewWindow) -> Result<(), String> {
+    let monitor = match window.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => return Ok(()),
+    };
+    let win_size = window.outer_size().map_err(|e| e.to_string())?;
+    let margin = (12.0 * monitor.scale_factor()) as i32;
+    let x = monitor.position().x + monitor.size().width as i32 - win_size.width as i32 - margin;
+    let y = monitor.position().y + monitor.size().height as i32 - win_size.height as i32 - margin;
+    window
+        .set_position(tauri::PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -248,9 +268,67 @@ fn restore_or_pin(window: &WebviewWindow) -> tauri::Result<()> {
     pin_top_right(window)
 }
 
+#[tauri::command]
+fn get_provider_vendors() -> Vec<provider::VendorInfo> {
+    provider::VENDORS.to_vec()
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let m = app.autolaunch();
+    if enabled {
+        m.enable().map_err(|e| e.to_string())?;
+    } else {
+        m.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Keep the window pinned: skip auto-dock-back-to-taskbar and stay on top.
+#[tauri::command]
+fn set_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
+    window
+        .set_always_on_top(true)
+        .map_err(|e| e.to_string())?;
+    if pinned {
+        // Pin = lock in place: do nothing extra (position is user-kept).
+    }
+    Ok(())
+}
+
+/// Toggle user-resizable (used when the settings panel is open).
+#[tauri::command]
+fn set_resizable(window: WebviewWindow, resizable: bool) -> Result<(), String> {
+    window.set_resizable(resizable).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_provider_config() -> Result<provider::ProviderConfig, String> {
+    Ok(provider::masked_config())
+}
+
+#[tauri::command]
+fn save_provider_account(acct: provider::AccountConfig) -> Result<(), String> {
+    provider::upsert_account(acct).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_provider_account(id: String) -> Result<(), String> {
+    provider::delete_account(&id).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(ShellState {
             tray: Mutex::new(None),
         })
@@ -258,11 +336,20 @@ pub fn run() {
             get_snapshot,
             resize_window,
             set_window_size,
+            dock_shell_bottom_right,
             hide_window,
             quit_app,
             check_for_update,
             open_update_url,
             set_shell_visibility,
+            get_provider_vendors,
+            get_provider_config,
+            save_provider_account,
+            delete_provider_account,
+            set_autostart,
+            get_autostart,
+            set_pinned,
+            set_resizable,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").expect("main window missing");

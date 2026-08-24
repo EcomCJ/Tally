@@ -11,8 +11,51 @@ pub struct UsageSnapshot {
     pub codex: Option<BrandSnapshot>,
     pub claude_available: bool,
     pub codex_available: bool,
+    /// Pay-as-you-go balance / subscription-window providers (opencode Go,
+    /// DeepSeek, Kimi, SiliconFlow, StepFun, OpenAI, ...). Empty when none
+    /// configured. Rendered as additional cards alongside Claude/Codex.
+    pub providers: Vec<crate::provider::ProviderSnapshot>,
+    /// Normalized subscription-window groups (Claude, Codex, opencode Go).
+    /// Each is a single "group" of 5h / weekly / monthly remaining + resets.
+    pub subscriptions: Vec<SubscriptionView>,
+    /// Balance-only entries (DeepSeek, Kimi, SiliconFlow, StepFun, OpenAI).
+    /// Each shows remaining money (or spend for OpenAI).
+    pub balances: Vec<BalanceView>,
+    /// Combined today + month-to-date spend in USD (CNY converted at fixed rate).
+    pub summary: SummaryView,
     pub roi: RoiBlock,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct SubscriptionView {
+    pub name: String,
+    pub color: String,
+    pub tier: String,
+    pub five_hour: WindowState,
+    pub weekly: WindowState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly: Option<WindowState>,
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct BalanceView {
+    pub name: String,
+    pub color: String,
+    pub remaining: f64,
+    pub currency: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct SummaryView {
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,21 +96,21 @@ pub struct ExtraUsageView {
     pub currency: String,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Serialize, Default, Clone)]
 pub struct PeriodView {
     pub tokens: TokenBreakdown,
     pub requests: u64,
     pub api_equiv: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct WindowState {
     pub used_percent: f64,
     pub resets_at: Option<DateTime<Utc>>,
     pub resets_label: String,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Serialize, Default, Clone)]
 pub struct TokenBreakdown {
     pub input: u64,
     pub output: u64,
@@ -327,14 +370,114 @@ pub fn build(refresh_ms: u64) -> Result<UsageSnapshot> {
         mtd_days_elapsed: now.day(),
     };
 
+    let providers = crate::provider::collect(refresh_ms);
+    let (subscriptions, balances) = build_views(&claude_snap, &codex_snap, &providers);
+    let summary = SummaryView {
+        today_tokens: subscriptions.iter().map(|s| s.today_tokens).sum::<u64>()
+            + balances.iter().map(|b| b.today_tokens).sum::<u64>(),
+        mtd_tokens: subscriptions.iter().map(|s| s.mtd_tokens).sum::<u64>()
+            + balances.iter().map(|b| b.mtd_tokens).sum::<u64>(),
+    };
+
     Ok(UsageSnapshot {
         claude: claude_snap,
         codex: codex_snap,
         claude_available,
         codex_available,
+        providers,
+        subscriptions,
+        balances,
+        summary,
         roi,
         updated_at: now,
     })
+}
+
+fn sum_tokens(t: &TokenBreakdown) -> u64 {
+    t.input
+        .saturating_add(t.output)
+        .saturating_add(t.cache_read)
+        .saturating_add(t.cache_write)
+        .saturating_add(t.cached_input)
+        .saturating_add(t.reasoning)
+}
+
+fn period_tokens(p: &crate::provider::ProviderSnapshot, key: &str) -> u64 {
+    p.periods.get(key).map(|v| sum_tokens(&v.tokens)).unwrap_or(0)
+}
+
+fn brand_period_tokens(s: &BrandSnapshot, key: &str) -> u64 {
+    s.periods.get(key).map(|v| sum_tokens(&v.tokens)).unwrap_or(0)
+}
+
+fn build_views(
+    claude: &Option<BrandSnapshot>,
+    codex: &Option<BrandSnapshot>,
+    providers: &[crate::provider::ProviderSnapshot],
+) -> (Vec<SubscriptionView>, Vec<BalanceView>) {
+    let mut subs = Vec::new();
+    let mut bals = Vec::new();
+
+    if let Some(c) = claude {
+        subs.push(SubscriptionView {
+            name: "Claude Code".to_string(),
+            color: "#D97757".to_string(),
+            tier: c.tier.clone(),
+            five_hour: c.five_hour.clone(),
+            weekly: c.weekly.clone(),
+            monthly: None,
+            today_tokens: brand_period_tokens(c, "today"),
+            mtd_tokens: brand_period_tokens(c, "mtd"),
+        });
+    }
+    if let Some(x) = codex {
+        subs.push(SubscriptionView {
+            name: "Codex".to_string(),
+            color: "#10A37F".to_string(),
+            tier: x.tier.clone(),
+            five_hour: x.five_hour.clone(),
+            weekly: x.weekly.clone(),
+            monthly: None,
+            today_tokens: brand_period_tokens(x, "today"),
+            mtd_tokens: brand_period_tokens(x, "mtd"),
+        });
+    }
+
+    for p in providers {
+        match p.kind {
+            crate::provider::ProviderKind::Subscription => {
+                if let Some(w) = &p.windows {
+                    subs.push(SubscriptionView {
+                        name: p.label.clone(),
+                        color: p.color.clone(),
+                        tier: p.plan_label.clone().unwrap_or_default(),
+                        five_hour: w.rolling.clone(),
+                        weekly: w.weekly.clone(),
+                        monthly: Some(w.monthly.clone()),
+                        today_tokens: period_tokens(p, "today"),
+                        mtd_tokens: period_tokens(p, "mtd"),
+                    });
+                }
+            }
+            crate::provider::ProviderKind::Balance => {
+                let (remaining, currency, note) = match &p.balance {
+                    Some(b) => (b.remaining, b.currency.clone(), b.note.clone()),
+                    None => (0.0, "USD".to_string(), None),
+                };
+                bals.push(BalanceView {
+                    name: p.label.clone(),
+                    color: p.color.clone(),
+                    remaining,
+                    currency: currency.clone(),
+                    note,
+                    today_tokens: period_tokens(p, "today"),
+                    mtd_tokens: period_tokens(p, "mtd"),
+                });
+            }
+        }
+    }
+
+    (subs, bals)
 }
 
 fn claude_stats_period_cost(s: &claude::ClaudeStats, key: &str) -> f64 {
@@ -493,5 +636,58 @@ mod tests {
 
         assert_eq!(state.used_percent, 0.0);
         assert_eq!(state.resets_label, "ready");
+    }
+
+    #[test]
+    fn build_views_splits_subscription_and_balance_and_sums_tokens() {
+        use crate::provider::{empty_periods, ProviderKind, ProviderSnapshot, ProviderWindows};
+        use std::collections::HashMap;
+
+        let mk_window = |pct: f64| WindowState {
+            used_percent: pct,
+            resets_at: None,
+            resets_label: "ready".to_string(),
+        };
+
+        // A synthetic balance provider (DeepSeek-like) with today/mtd tokens.
+        let mut bal_periods = HashMap::new();
+        bal_periods.insert("today".to_string(), PeriodView { tokens: TokenBreakdown { input: 7, output: 3, ..Default::default() }, ..Default::default() });
+        bal_periods.insert("mtd".to_string(), PeriodView { tokens: TokenBreakdown { input: 70, output: 30, ..Default::default() }, ..Default::default() });
+        let balance_provider = ProviderSnapshot {
+            id: "d:1".into(), vendor_id: "deepseek".into(), label: "DeepSeek".into(),
+            color: "#5ad0ff".into(), kind: ProviderKind::Balance, status: "ok".into(),
+            plan_label: None, data_source: Some("official".into()), data_updated_at: None,
+            windows: None,
+            balance: Some(crate::provider::BalanceState {
+                remaining: 50.0, total: 130.0, used_percent: 0.0, currency: "CNY".into(), note: None,
+            }),
+            periods: bal_periods, error: None,
+        };
+        let sub = ProviderSnapshot {
+            id: "go:1".into(), vendor_id: "opencode_go".into(), label: "opencode Go".into(),
+            color: "#7aa2ff".into(), kind: ProviderKind::Subscription, status: "ok".into(),
+            plan_label: Some("GO · $10".into()), data_source: Some("usage".into()), data_updated_at: None,
+            windows: Some(ProviderWindows {
+                rolling: mk_window(30.0), weekly: mk_window(50.0), monthly: mk_window(20.0),
+            }),
+            balance: None, periods: empty_periods(), error: None,
+        };
+
+        let (subs, bals) = build_views(&None, &None, &[balance_provider, sub]);
+
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].name, "opencode Go");
+        assert_eq!(subs[0].monthly.as_ref().map(|w| w.used_percent), Some(20.0));
+
+        assert_eq!(bals.len(), 1);
+        assert_eq!(bals[0].name, "DeepSeek");
+        assert_eq!(bals[0].currency, "CNY");
+        assert_eq!(bals[0].today_tokens, 10);
+        assert_eq!(bals[0].mtd_tokens, 100);
+
+        let today = subs.iter().map(|s| s.today_tokens).sum::<u64>() + bals.iter().map(|b| b.today_tokens).sum::<u64>();
+        let mtd = subs.iter().map(|s| s.mtd_tokens).sum::<u64>() + bals.iter().map(|b| b.mtd_tokens).sum::<u64>();
+        assert_eq!(today, 10);
+        assert_eq!(mtd, 100);
     }
 }
