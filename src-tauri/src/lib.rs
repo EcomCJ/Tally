@@ -102,6 +102,24 @@ fn set_window_size(window: WebviewWindow, width: f64, height: f64) -> Result<(),
     Ok(())
 }
 
+/// Dock the strip just above the taskbar (bottom-right of the work area),
+/// keeping a small margin so it never covers the taskbar/tray.
+#[tauri::command]
+fn dock_shell_bottom_right(window: WebviewWindow) -> Result<(), String> {
+    let monitor = match window.current_monitor() {
+        Ok(Some(m)) => m,
+        _ => return Ok(()),
+    };
+    let win_size = window.outer_size().map_err(|e| e.to_string())?;
+    let margin = (12.0 * monitor.scale_factor()) as i32;
+    let x = monitor.position().x + monitor.size().width as i32 - win_size.width as i32 - margin;
+    let y = monitor.position().y + monitor.size().height as i32 - win_size.height as i32 - margin;
+    window
+        .set_position(tauri::PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn hide_window(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
@@ -279,6 +297,7 @@ pub fn run() {
             get_snapshot,
             resize_window,
             set_window_size,
+            dock_shell_bottom_right,
             hide_window,
             quit_app,
             check_for_update,

@@ -249,7 +249,7 @@ fn cache() -> &'static Mutex<Option<Vec<CacheEntry>>> {
     C.get_or_init(|| Mutex::new(None))
 }
 
-fn empty_periods() -> HashMap<String, PeriodView> {
+pub fn empty_periods() -> HashMap<String, PeriodView> {
     HashMap::new()
 }
 
