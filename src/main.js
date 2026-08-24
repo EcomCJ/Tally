@@ -1,22 +1,18 @@
-// Tally strip: single-line thin widget. Renders subscriptions / balances /
-// summary from the backend snapshot. Localized via window.I18N (en + zh-CN).
+// Tally strip: single-line thin widget. Subscription = 3 concentric rings
+// (inner 5h / mid week / outer month), center shows 5h remaining %.
+// Balance = logo + remaining money. Trailing = today/month token totals.
+// Localized via window.I18N (en + zh-CN).
 const invoke = window.__TAURI__?.core?.invoke ||
   (() => Promise.reject(new Error("Tauri invoke unavailable")));
 
 const SETTINGS_KEY = "usage-widget:settings:v2";
-const DEFAULT_SETTINGS = {
-  refreshMs: 120_000,
-  theme: "dark",
-  locale: "zh-CN",
-  autoCheckUpdates: false,
-};
+const PIN_KEY = "tally:pin";
+const DEFAULT_SETTINGS = { refreshMs: 120_000, autostart: false };
 const ALLOWED_REFRESH_MS = new Set([60_000, 120_000, 300_000, 600_000]);
 
 const I18N = window.I18N || { t: (k) => k, set: () => {}, code: "zh-CN" };
 function T(key, vars) { return I18N.t(key, vars); }
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
+function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 const el = (id) => document.getElementById(id);
 
 function fmtMoney(n, digits = 2) {
@@ -29,53 +25,79 @@ function fmtCurrency(n, cur, digits = 2) {
   return sym + Number(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 function fmtTokens(n) {
-  if (n == null) return "—";
+  if (n == null || isNaN(n)) return "—";
   if (n >= 1_000_000_000) return (n / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "") + "B";
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(2).replace(/\.?0+$/, "") + "M";
   if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, "") + "K";
   return String(n);
 }
-function fmtPct(p) { return p == null ? "—" : Math.round(p) + "%"; }
 
 function normalizeSettings(s) {
   const next = { ...DEFAULT_SETTINGS, ...s };
   next.refreshMs = ALLOWED_REFRESH_MS.has(Number(next.refreshMs)) ? Number(next.refreshMs) : DEFAULT_SETTINGS.refreshMs;
-  if (!["dark", "light", "auto"].includes(next.theme)) next.theme = DEFAULT_SETTINGS.theme;
   return next;
 }
-function loadSettings() {
-  try { return normalizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); }
-  catch { return normalizeSettings({}); }
-}
+function loadSettings() { try { return normalizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch { return normalizeSettings({}); } }
 function saveSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch {} }
 
 let settings = loadSettings();
+let pinned = localStorage.getItem(PIN_KEY) === "true";
 let refreshTimer = null;
 let refreshInFlight = false;
 let refreshQueued = false;
 let lastSnapshot = null;
 let providerVendors = [];
 
-// ── strip segments ──
-function subSegment(s) {
-  const rem = (w) => (w ? Math.max(0, Math.round(100 - (w.used_percent || 0))) : null);
-  const reset = (w) => (w && w.resets_label ? T("cap.resets") + " " + (w.resets_label === "ready" ? T("state.ready") : w.resets_label) : "");
-  const win = (label, w) => {
-    if (!w) return "";
-    const r = rem(w);
-    return `<span class="seg-win"><span class="wlabel">${esc(label)}</span><span class="wval">${r == null ? "—" : "剩" + r + "%"}</span>${reset(w) ? `<span class="wreset">${esc(reset(w))}</span>` : ""}</span>`;
+// ── helpers ──
+function remPct(w) { return w ? Math.max(0, Math.round(100 - (w.used_percent || 0))) : 0; }
+function countdown(w) {
+  if (!w || !w.resets_at) return "—";
+  const diff = new Date(w.resets_at).getTime() - Date.now();
+  if (diff <= 0) return "0m";
+  const mins = diff / 60000, hrs = mins / 60, days = hrs / 24;
+  if (hrs < 1) return Math.max(1, Math.round(mins)) + "m";
+  if (days < 1) return Math.round(hrs) + "h";
+  if (days < 30) return Math.round(days) + "d";
+  return Math.round(days / 30) + "M";
+}
+
+function ringGauge(s) {
+  const r5 = remPct(s.five_hour), rw = remPct(s.weekly), rm = s.monthly ? remPct(s.monthly) : 0;
+  const C = 2 * Math.PI;
+  const arc = (r, pct, color, width) => {
+    const len = C * r;
+    return `<circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round"
+      stroke-dasharray="${len.toFixed(2)}" stroke-dashoffset="${(len * (1 - pct / 100)).toFixed(2)}" transform="rotate(-90 50 50)"/>`;
   };
-  const monthly = s.monthly ? win(T("provider.monthly"), s.monthly) : `<span class="seg-win muted">月 —</span>`;
+  return `<svg class="ring" width="64" height="64" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="30" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="5"/>
+    <circle cx="50" cy="50" r="24" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="5"/>
+    <circle cx="50" cy="50" r="18" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="6"/>
+    ${arc(30, rm, esc(s.color) + "88", 5)}
+    ${arc(24, rw, esc(s.color) + "bb", 5)}
+    ${arc(18, r5, esc(s.color), 6)}
+    <text x="50" y="57" text-anchor="middle" fill="#fff" font-size="17" font-weight="700">${r5}%</text>
+  </svg>`;
+}
+
+function subSegment(s) {
+  const cd = (w) => countdown(w);
+  const monthly = s.monthly ? cd(s.monthly) : "—";
   return `<span class="seg sub" style="--c:${esc(s.color)}">
-    <span class="dot"></span><span class="nm">${esc(s.name)}</span>
-    <span class="wins">${win(T("provider.rolling"), s.five_hour)}${win(T("provider.weekly"), s.weekly)}${monthly}</span>
+    ${ringGauge(s)}
+    <span class="sub-info">
+      <span class="nm">${esc(s.name)}</span>
+      <span class="sub-reset">5h ${cd(s.five_hour)} · ${T("provider.weekly")} ${cd(s.weekly)} · ${T("provider.monthly")} ${monthly}</span>
+    </span>
   </span>`;
 }
 
 function balSegment(b) {
-  const amt = (b.remaining > 0) ? "剩" + fmtCurrency(b.remaining, b.currency) : (b.note || "");
+  const glyph = (b.name || "?").charAt(0).toUpperCase();
+  const amt = b.remaining > 0 ? "剩" + fmtCurrency(b.remaining, b.currency) : (b.note || "—");
   return `<span class="seg bal" style="--c:${esc(b.color)}">
-    <span class="dot"></span><span class="nm">${esc(b.name)}</span><span class="amt">${esc(amt || "—")}</span>
+    <span class="logo" style="background:${esc(b.color)}2a; border:1px solid ${esc(b.color)};">${esc(glyph)}</span>
+    <span class="nm">${esc(b.name)}</span><span class="amt">${esc(amt)}</span>
   </span>`;
 }
 
@@ -87,13 +109,11 @@ function render(snap) {
   const sum = snap.summary || {};
   const track = el("stripTrack");
   if (track) {
-    track.innerHTML =
-      subs.map(subSegment).join("") +
-      bals.map(balSegment).join("") ||
-      `<span class="seg muted">${esc(T("provider.noAccounts"))}</span>`;
+    const html = subs.map(subSegment).join("") + bals.map(balSegment).join("");
+    track.innerHTML = html || `<span class="seg muted">${esc(T("provider.noAccounts"))}</span>`;
   }
   const s = el("stripSummary");
-  if (s) s.textContent = `${T("period.today")} ${fmtMoney(sum.today_usd, 0)} · ${T("period.mtd")} ${fmtMoney(sum.mtd_usd, 0)}`;
+  if (s) s.textContent = `${T("period.today")} ${fmtTokens(sum.today_tokens)} · ${T("period.mtd")} ${fmtTokens(sum.mtd_tokens)}`;
   fit();
 }
 
@@ -113,30 +133,40 @@ async function refresh() {
   }
 }
 
-// ── window fit / positioning ──
+// ── window fit / position ──
 function fit() {
   const st = el("settings");
   const settingsOpen = st && st.style.display !== "none";
   if (settingsOpen) {
-    void invoke("set_window_size", { width: Math.max(340, st.scrollWidth + 28), height: Math.max(140, st.scrollHeight + 28) }).catch(() => {});
-    void invoke("dock_shell_bottom_right", {}).catch(() => {});
+    void invoke("set_resizable", { resizable: true }).catch(() => {});
+    void invoke("set_window_size", { width: SEARCH_SETTINGS_W, height: SEARCH_SETTINGS_H }).catch(() => {});
+    void position();
     return;
   }
+  void invoke("set_resizable", { resizable: false }).catch(() => {});
   const track = el("stripTrack");
   const summary = el("stripSummary");
   const btns = document.querySelector(".strip-btns");
-  const w = (track?.scrollWidth || 200) + (summary?.offsetWidth || 0) + (btns?.offsetWidth || 40) + 16;
-  void invoke("set_window_size", { width: Math.max(220, w), height: 46 }).catch(() => {});
+  const w = (track?.scrollWidth || 200) + (summary?.offsetWidth || 0) + (btns?.offsetWidth || 60) + 16;
+  void invoke("set_window_size", { width: Math.max(220, w), height: 52 }).catch(() => {});
+  position();
+}
+function position() {
+  if (pinned) return; // pinned = keep user position, don't auto-dock
   void invoke("dock_shell_bottom_right", {}).catch(() => {});
 }
+
+// ── pin ──
+function reflectPin() { const b = el("btnPin"); if (b) b.classList.toggle("pinned", pinned); }
+function setPin(v) { pinned = v; localStorage.setItem(PIN_KEY, v ? "true" : "false"); reflectPin(); }
 
 // ── provider settings ──
 async function renderProviderSettings() {
   const list = el("providerList");
   if (!list) return;
   let cfg = { accounts: [] };
-  try { providerVendors = await invoke("get_provider_vendors"); } catch (err) { console.error("[tally-strip] vendors error:", err); }
-  try { cfg = await invoke("get_provider_config"); } catch (err) { console.error("[tally-strip] providers error:", err); }
+  try { providerVendors = await invoke("get_provider_vendors"); } catch (e) { console.error("[tally-strip] vendors error:", e); }
+  try { cfg = await invoke("get_provider_config"); } catch (e) { console.error("[tally-strip] providers error:", e); }
   const rows = (cfg.accounts || []).map((a) => {
     const v = providerVendors.find((x) => x.id === a.vendor_id) || { name: a.vendor_id, color: "#888888" };
     const hasKey = !!(a.api_key && a.api_key.length > 0);
@@ -165,47 +195,48 @@ async function renderProviderSettings() {
     const key = el("pvKey").value.trim();
     if (!key) return;
     try {
-      await invoke("save_provider_account", {
-        acct: { id: v + ":" + Date.now(), vendor_id: v, label, api_key: key, platform_token: "", access_key: "", secret_key: "", base_url: "", budget: null, budget_reset_day: null, enabled: true },
-      });
+      await invoke("save_provider_account", { acct: { id: v + ":" + Date.now(), vendor_id: v, label, api_key: key, platform_token: "", access_key: "", secret_key: "", base_url: "", budget: null, budget_reset_day: null, enabled: true } });
     } catch (e) { console.error(e); }
     renderProviderSettings(); refresh(); fit();
   });
-  fit();
 }
 
 // ── settings UI ──
+const SEARCH_SETTINGS_W = 560, SEARCH_SETTINGS_H = 460;
 function applySettings() {
-  document.body.classList.remove("theme-dark", "theme-light", "theme-auto");
-  document.body.classList.add(`theme-${settings.theme}`);
   if (refreshTimer) clearInterval(refreshTimer);
   refreshTimer = setInterval(refresh, settings.refreshMs);
   const intervalEl = el("optInterval");
   if (intervalEl) intervalEl.value = String(settings.refreshMs);
   document.querySelectorAll(".theme-btn[data-lang]").forEach((b) => b.setAttribute("data-active", b.dataset.lang === I18N.code ? "true" : "false"));
+  reflectPin();
+}
+
+async function refreshAutostartUI() {
+  let on = false;
+  try { on = await invoke("get_autostart"); } catch (e) { console.error("[tally-strip] autostart err:", e); }
+  const onBtn = el("btnAutoOn"), offBtn = el("btnAutoOff");
+  if (onBtn) onBtn.setAttribute("data-active", on ? "true" : "false");
+  if (offBtn) offBtn.setAttribute("data-active", on ? "false" : "true");
 }
 
 function wireSettings() {
   el("btnSettings")?.addEventListener("click", showSettings);
   el("btnSettingsBack")?.addEventListener("click", hideSettings);
+  el("btnPin")?.addEventListener("click", () => setPin(!pinned));
   el("optInterval")?.addEventListener("change", (e) => { settings.refreshMs = parseInt(e.target.value, 10); saveSettings(); applySettings(); });
   document.querySelectorAll(".theme-btn[data-lang]").forEach((b) => b.addEventListener("click", () => {
     I18N.set(b.dataset.lang); applySettings(); if (lastSnapshot) render(lastSnapshot); renderProviderSettings();
   }));
+  el("btnAutoOn")?.addEventListener("click", async () => { await invoke("set_autostart", { enabled: true }); refreshAutostartUI(); });
+  el("btnAutoOff")?.addEventListener("click", async () => { await invoke("set_autostart", { enabled: false }); refreshAutostartUI(); });
   el("btnResetDefaults")?.addEventListener("click", () => { settings = normalizeSettings({}); saveSettings(); applySettings(); });
-  el("btnSaveSettings")?.addEventListener("click", () => { saveSettings(); applySettings(); flashSaved(); });
+  el("btnSaveSettings")?.addEventListener("click", () => { saveSettings(); applySettings(); });
 }
 
-function flashSaved(msg) {
-  const ind = el("savedIndicator"); const btn = el("btnSaveSettings");
-  const txt = msg || T("saved");
-  if (ind) { ind.textContent = txt; ind.classList.add("show"); clearTimeout(flashSaved._t); flashSaved._t = setTimeout(() => ind.classList.remove("show"), 1500); }
-  if (btn) { const old = btn.textContent; btn.textContent = txt; clearTimeout(flashSaved._b); flashSaved._b = setTimeout(() => { btn.textContent = old; }, 1400); }
-}
+function flashSaved() { /* kept for parity; unused */ }
 
-function showSettings() {
-  const st = el("settings"); if (st) st.style.display = ""; fit();
-}
+function showSettings() { const st = el("settings"); if (st) st.style.display = ""; fit(); }
 function hideSettings() { const st = el("settings"); if (st) st.style.display = "none"; fit(); }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -213,5 +244,6 @@ window.addEventListener("DOMContentLoaded", () => {
   wireSettings();
   applySettings();
   renderProviderSettings();
+  refreshAutostartUI();
   refresh();
 });

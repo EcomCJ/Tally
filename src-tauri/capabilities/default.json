@@ -15,6 +15,10 @@
     "core:window:allow-set-focus",
     "core:window:allow-inner-size",
     "core:window:allow-outer-position",
-    "core:event:default"
+    "core:window:allow-set-resizable",
+    "core:event:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
   ]
 }

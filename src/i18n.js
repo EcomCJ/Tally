@@ -58,6 +58,7 @@
       "roi.apiEquiv": "API 等价",
 
       "set.title": "设置",
+      "set.autostart": "开机自启动",
       "set.interval": "刷新间隔",
       "set.minute": "{n} 分钟",
       "set.opacity": "玻璃不透明度",
@@ -188,6 +189,7 @@
       "roi.apiEquiv": "API EQUIV",
 
       "set.title": "Settings",
+      "set.autostart": "Autostart on boot",
       "set.interval": "Refresh interval",
       "set.minute": "{n} minute",
       "set.opacity": "Glass opacity",

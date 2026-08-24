@@ -36,8 +36,8 @@ pub struct SubscriptionView {
     pub weekly: WindowState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monthly: Option<WindowState>,
-    pub today_usd: f64,
-    pub mtd_usd: f64,
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -48,14 +48,14 @@ pub struct BalanceView {
     pub currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    pub today_usd: f64,
-    pub mtd_usd: f64,
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
 }
 
 #[derive(Debug, Serialize, Clone, Default)]
 pub struct SummaryView {
-    pub today_usd: f64,
-    pub mtd_usd: f64,
+    pub today_tokens: u64,
+    pub mtd_tokens: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -373,10 +373,10 @@ pub fn build(refresh_ms: u64) -> Result<UsageSnapshot> {
     let providers = crate::provider::collect(refresh_ms);
     let (subscriptions, balances) = build_views(&claude_snap, &codex_snap, &providers);
     let summary = SummaryView {
-        today_usd: subscriptions.iter().map(|s| s.today_usd).sum::<f64>()
-            + balances.iter().map(|b| b.today_usd).sum::<f64>(),
-        mtd_usd: subscriptions.iter().map(|s| s.mtd_usd).sum::<f64>()
-            + balances.iter().map(|b| b.mtd_usd).sum::<f64>(),
+        today_tokens: subscriptions.iter().map(|s| s.today_tokens).sum::<u64>()
+            + balances.iter().map(|b| b.today_tokens).sum::<u64>(),
+        mtd_tokens: subscriptions.iter().map(|s| s.mtd_tokens).sum::<u64>()
+            + balances.iter().map(|b| b.mtd_tokens).sum::<u64>(),
     };
 
     Ok(UsageSnapshot {
@@ -393,28 +393,21 @@ pub fn build(refresh_ms: u64) -> Result<UsageSnapshot> {
     })
 }
 
-/// Convert a currency amount to USD at a fixed rate. CNY/RMB -> /rate, else identity.
-const USD_CNY_RATE: f64 = 7.2;
-fn to_usd(value: f64, currency: &str) -> f64 {
-    if matches!(currency, "CNY" | "RMB" | "cny") {
-        value / USD_CNY_RATE
-    } else {
-        value
-    }
+fn sum_tokens(t: &TokenBreakdown) -> u64 {
+    t.input
+        .saturating_add(t.output)
+        .saturating_add(t.cache_read)
+        .saturating_add(t.cache_write)
+        .saturating_add(t.cached_input)
+        .saturating_add(t.reasoning)
 }
 
-fn period_usd(p: &crate::provider::ProviderSnapshot, key: &str) -> f64 {
-    p.periods
-        .get(key)
-        .map(|v| v.api_equiv)
-        .unwrap_or(0.0)
+fn period_tokens(p: &crate::provider::ProviderSnapshot, key: &str) -> u64 {
+    p.periods.get(key).map(|v| sum_tokens(&v.tokens)).unwrap_or(0)
 }
 
-fn brand_period_usd(s: &BrandSnapshot, key: &str) -> f64 {
-    s.periods
-        .get(key)
-        .map(|v| v.api_equiv)
-        .unwrap_or(0.0)
+fn brand_period_tokens(s: &BrandSnapshot, key: &str) -> u64 {
+    s.periods.get(key).map(|v| sum_tokens(&v.tokens)).unwrap_or(0)
 }
 
 fn build_views(
@@ -433,8 +426,8 @@ fn build_views(
             five_hour: c.five_hour.clone(),
             weekly: c.weekly.clone(),
             monthly: None,
-            today_usd: brand_period_usd(c, "today"),
-            mtd_usd: brand_period_usd(c, "mtd"),
+            today_tokens: brand_period_tokens(c, "today"),
+            mtd_tokens: brand_period_tokens(c, "mtd"),
         });
     }
     if let Some(x) = codex {
@@ -445,8 +438,8 @@ fn build_views(
             five_hour: x.five_hour.clone(),
             weekly: x.weekly.clone(),
             monthly: None,
-            today_usd: brand_period_usd(x, "today"),
-            mtd_usd: brand_period_usd(x, "mtd"),
+            today_tokens: brand_period_tokens(x, "today"),
+            mtd_tokens: brand_period_tokens(x, "mtd"),
         });
     }
 
@@ -461,8 +454,8 @@ fn build_views(
                         five_hour: w.rolling.clone(),
                         weekly: w.weekly.clone(),
                         monthly: Some(w.monthly.clone()),
-                        today_usd: period_usd(p, "today"),
-                        mtd_usd: period_usd(p, "mtd"),
+                        today_tokens: period_tokens(p, "today"),
+                        mtd_tokens: period_tokens(p, "mtd"),
                     });
                 }
             }
@@ -477,8 +470,8 @@ fn build_views(
                     remaining,
                     currency: currency.clone(),
                     note,
-                    today_usd: to_usd(period_usd(p, "today"), &currency),
-                    mtd_usd: to_usd(period_usd(p, "mtd"), &currency),
+                    today_tokens: period_tokens(p, "today"),
+                    mtd_tokens: period_tokens(p, "mtd"),
                 });
             }
         }
@@ -646,16 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn cny_is_converted_to_usd_at_fixed_rate() {
-        // 1 CNY = 1/7.2 USD
-        assert!((to_usd(7.2, "CNY") - 1.0).abs() < 1e-9);
-        assert!((to_usd(1.0, "CNY") - 1.0 / 7.2).abs() < 1e-9);
-        // USD stays identity
-        assert_eq!(to_usd(5.0, "USD"), 5.0);
-    }
-
-    #[test]
-    fn build_views_splits_subscription_and_balance_and_sums_usd() {
+    fn build_views_splits_subscription_and_balance_and_sums_tokens() {
         use crate::provider::{empty_periods, ProviderKind, ProviderSnapshot, ProviderWindows};
         use std::collections::HashMap;
 
@@ -665,11 +649,10 @@ mod tests {
             resets_label: "ready".to_string(),
         };
 
-        // A synthetic balance provider (DeepSeek-like, CNY spend) and a
-        // subscription provider (opencode Go-like with monthly window).
+        // A synthetic balance provider (DeepSeek-like) with today/mtd tokens.
         let mut bal_periods = HashMap::new();
-        bal_periods.insert("today".to_string(), PeriodView { api_equiv: 7.2, ..Default::default() });
-        bal_periods.insert("mtd".to_string(), PeriodView { api_equiv: 72.0, ..Default::default() });
+        bal_periods.insert("today".to_string(), PeriodView { tokens: TokenBreakdown { input: 7, output: 3, ..Default::default() }, ..Default::default() });
+        bal_periods.insert("mtd".to_string(), PeriodView { tokens: TokenBreakdown { input: 70, output: 30, ..Default::default() }, ..Default::default() });
         let balance_provider = ProviderSnapshot {
             id: "d:1".into(), vendor_id: "deepseek".into(), label: "DeepSeek".into(),
             color: "#5ad0ff".into(), kind: ProviderKind::Balance, status: "ok".into(),
@@ -699,13 +682,12 @@ mod tests {
         assert_eq!(bals.len(), 1);
         assert_eq!(bals[0].name, "DeepSeek");
         assert_eq!(bals[0].currency, "CNY");
-        // 7.2 CNY spent today -> 1.0 USD; 72 CNY MTD -> 10.0 USD.
-        assert!((bals[0].today_usd - 1.0).abs() < 1e-9);
-        assert!((bals[0].mtd_usd - 10.0).abs() < 1e-9);
+        assert_eq!(bals[0].today_tokens, 10);
+        assert_eq!(bals[0].mtd_tokens, 100);
 
-        let today = subs.iter().map(|s| s.today_usd).sum::<f64>() + bals.iter().map(|b| b.today_usd).sum::<f64>();
-        let mtd = subs.iter().map(|s| s.mtd_usd).sum::<f64>() + bals.iter().map(|b| b.mtd_usd).sum::<f64>();
-        assert!((today - 1.0).abs() < 1e-9);
-        assert!((mtd - 10.0).abs() < 1e-9);
+        let today = subs.iter().map(|s| s.today_tokens).sum::<u64>() + bals.iter().map(|b| b.today_tokens).sum::<u64>();
+        let mtd = subs.iter().map(|s| s.mtd_tokens).sum::<u64>() + bals.iter().map(|b| b.mtd_tokens).sum::<u64>();
+        assert_eq!(today, 10);
+        assert_eq!(mtd, 100);
     }
 }

@@ -12,8 +12,9 @@
     <div class="strip-track" id="stripTrack"></div>
     <div class="strip-summary" id="stripSummary">—</div>
     <div class="strip-btns">
-      <button class="iconbtn" id="btnRefresh" title="Refresh now">↻</button>
-      <button class="iconbtn" id="btnSettings" title="Settings">⚙</button>
+      <button class="iconbtn" id="btnPin" title="Pin">📌</button>
+      <button class="iconbtn" id="btnRefresh" title="Refresh now" data-i18n-title="title.refresh">↻</button>
+      <button class="iconbtn" id="btnSettings" title="Settings" data-i18n-title="title.settings">⚙</button>
     </div>
   </div>
 
@@ -47,6 +48,14 @@
         <label data-i18n="provider.title">API providers</label>
         <span class="setting-hint" data-i18n="provider.help">Balance ring = used vs funded total; period data from official APIs.</span>
         <div class="provider-list" id="providerList"></div>
+      </div>
+
+      <div class="setting-row">
+        <label data-i18n="set.autostart">Autostart on boot</label>
+        <div class="theme-toggle">
+          <button class="theme-btn" id="btnAutoOn" data-active="true">On</button>
+          <button class="theme-btn" id="btnAutoOff">Off</button>
+        </div>
       </div>
 
       <div class="settings-footer">

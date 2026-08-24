@@ -7,6 +7,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, LogicalSize, Manager, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_autostart::ManagerExt as AutoStartExt;
 
 mod account;
 mod claude;
@@ -273,6 +274,40 @@ fn get_provider_vendors() -> Vec<provider::VendorInfo> {
 }
 
 #[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let m = app.autolaunch();
+    if enabled {
+        m.enable().map_err(|e| e.to_string())?;
+    } else {
+        m.disable().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Keep the window pinned: skip auto-dock-back-to-taskbar and stay on top.
+#[tauri::command]
+fn set_pinned(window: WebviewWindow, pinned: bool) -> Result<(), String> {
+    window
+        .set_always_on_top(true)
+        .map_err(|e| e.to_string())?;
+    if pinned {
+        // Pin = lock in place: do nothing extra (position is user-kept).
+    }
+    Ok(())
+}
+
+/// Toggle user-resizable (used when the settings panel is open).
+#[tauri::command]
+fn set_resizable(window: WebviewWindow, resizable: bool) -> Result<(), String> {
+    window.set_resizable(resizable).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_provider_config() -> Result<provider::ProviderConfig, String> {
     Ok(provider::masked_config())
 }
@@ -290,6 +325,10 @@ fn delete_provider_account(id: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(ShellState {
             tray: Mutex::new(None),
         })
@@ -307,6 +346,10 @@ pub fn run() {
             get_provider_config,
             save_provider_account,
             delete_provider_account,
+            set_autostart,
+            get_autostart,
+            set_pinned,
+            set_resizable,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").expect("main window missing");
