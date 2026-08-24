@@ -92,16 +92,6 @@ let refreshQueued = false;
 let fitTimer = null;
 let fitRunId = 0;
 
-const PERIOD_LABELS = {
-  now:   "TODAY",  // "Now" view shows today tokens but with MTD-anchored ROI
-  today: "TODAY",
-  "1d":  "1D",
-  "7d":  "7D",
-  "14d": "14D",
-  "30d": "30D",
-  mtd:   "MTD",
-};
-
 // "Now" view = today's tokens in cards + original MTD-anchored ROI bar.
 // Maps to backend "today" period for the per-brand data.
 function effectivePeriod(p) {
@@ -109,6 +99,22 @@ function effectivePeriod(p) {
 }
 
 const el = (id) => document.getElementById(id);
+
+const I18N = window.I18N || { t: (k) => k };
+function T(key, vars) { return I18N.t(key, vars); }
+function localPeriodLabel(p) {
+  if (p === "now" || p === "today") return T("period.today");
+  if (p === "mtd") return T("period.mtd");
+  return String(p).toUpperCase();
+}
+function localState(state) {
+  if (state === "ready") return T("state.ready");
+  if (state === "pending") return T("state.pending");
+  return (state && state !== "") ? state : "—";
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
 
 function fmtTokens(n) {
   if (n == null) return "—";
@@ -126,6 +132,12 @@ function fmtMoney(n, digits = 2) {
   });
 }
 
+function fmtCurrency(n, cur, digits = 2) {
+  if (n == null) return "—";
+  const sym = (cur === "CNY" || cur === "RMB") ? "¥" : (cur === "USD" || cur === "usd") ? "$" : `${cur} `;
+  return sym + Number(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 function effectiveMonthlyCost(detected, override) {
   override = String(override ?? "").trim();
   if (override === "") return detected || 0;
@@ -139,15 +151,15 @@ function fmtPct(p) {
 }
 
 function fmtAge(iso, source = null) {
-  const prefix = source ? `data: ${source} ` : "data: ";
-  if (!iso) return { text: prefix + "never seen", cls: "cold" };
+  const prefix = source ? `${T("data.prefix")}${source} ` : T("data.prefix");
+  if (!iso) return { text: prefix + T("age.never"), cls: "cold" };
   const then = new Date(iso).getTime();
   const ageSec = (Date.now() - then) / 1000;
   let text, cls;
-  if (ageSec < 60)        { text = prefix + "just now";                 cls = "fresh"; }
-  else if (ageSec < 3600) { text = `${prefix}${Math.round(ageSec/60)}m ago`; cls = ageSec < 300 ? "fresh" : "stale"; }
-  else if (ageSec < 86400){ text = `${prefix}${Math.round(ageSec/3600)}h ago`; cls = "stale"; }
-  else                    { text = `${prefix}${Math.round(ageSec/86400)}d ago`; cls = "cold"; }
+  if (ageSec < 60)        { text = prefix + T("age.justNow");           cls = "fresh"; }
+  else if (ageSec < 3600) { text = `${prefix}${T("age.minute", { n: Math.round(ageSec/60) })}`; cls = ageSec < 300 ? "fresh" : "stale"; }
+  else if (ageSec < 86400){ text = `${prefix}${T("age.hour", { n: Math.round(ageSec/3600) })}`; cls = "stale"; }
+  else                    { text = `${prefix}${T("age.day", { n: Math.round(ageSec/86400) })}`; cls = "cold"; }
   return { text, cls };
 }
 
@@ -215,8 +227,9 @@ function render(snap) {
     cards.classList.toggle("solo", singleAgent);
     cards.style.display = (showClaude || showCodex) ? "" : "none";
   }
+  const hasProviders = (snap.providers || []).length > 0;
   if (empty) {
-    empty.style.display = (!showClaude && !showCodex) ? "" : "none";
+    empty.style.display = (!showClaude && !showCodex && !hasProviders) ? "" : "none";
   }
 
   // ── PILL (collapsed)
@@ -238,7 +251,7 @@ function render(snap) {
   el("headTime").textContent = new Date(snap.updated_at).toLocaleString([], {
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });
-  el("headLive").textContent = "LIVE";
+  el("headLive").textContent = T("live");
 
   // Tier labels are provider-detected. User text fields are notes only and
   // must not mask the actual subscription/account tier.
@@ -249,8 +262,8 @@ function render(snap) {
     setRing("claudeRingWk", c.weekly.used_percent);
     el("claudePct5h").textContent = fmtPct(c.five_hour.used_percent);
     el("claudePctWk").textContent = fmtPct(c.weekly.used_percent);
-    el("claudeReset5h").textContent = c.five_hour.resets_label;
-    el("claudeResetWk").textContent = c.weekly.resets_label;
+    el("claudeReset5h").textContent = localState(c.five_hour.resets_label);
+    el("claudeResetWk").textContent = localState(c.weekly.resets_label);
     if (cPeriod) {
       el("claudeIn").textContent      = fmtTokens(cPeriod.tokens.input);
       el("claudeOut").textContent     = fmtTokens(cPeriod.tokens.output);
@@ -267,8 +280,8 @@ function render(snap) {
     setRing("codexRingWk",  x.weekly.used_percent);
     el("codexPct5h").textContent  = fmtPct(x.five_hour.used_percent);
     el("codexPctWk").textContent  = fmtPct(x.weekly.used_percent);
-    el("codexReset5h").textContent  = x.five_hour.resets_label;
-    el("codexResetWk").textContent  = x.weekly.resets_label;
+    el("codexReset5h").textContent  = localState(x.five_hour.resets_label);
+    el("codexResetWk").textContent  = localState(x.weekly.resets_label);
     if (xPeriod) {
       el("codexIn").textContent      = fmtTokens(xPeriod.tokens.input);
       el("codexOut").textContent     = fmtTokens(xPeriod.tokens.output);
@@ -282,25 +295,30 @@ function render(snap) {
   // Left cell: always shows the current period's spend (Today's $ for "now")
   const isNow = currentPeriod === "now";
   const leftKey = effectivePeriod(currentPeriod);
-  const leftEquiv = r.period_api_equiv?.[leftKey] ?? r.today_api_equiv;
+  const provSp = (k) => (snap.providers || []).reduce((a, p) => a + ((p.periods?.[k] || {}).api_equiv || 0), 0);
+  const leftEquiv = (r.period_api_equiv?.[leftKey] ?? r.today_api_equiv) + provSp(leftKey);
   el("roiToday").textContent     = fmtMoney(leftEquiv);
   const roiTodayLabel = document.querySelector('.roi-cell:first-child .l');
-  if (roiTodayLabel) roiTodayLabel.textContent = (PERIOD_LABELS[currentPeriod] || "TODAY") + " · API EQUIV";
+  if (roiTodayLabel) roiTodayLabel.textContent = localPeriodLabel(currentPeriod) + " · " + T("roi.apiEquiv");
 
-  el("roiMtd").textContent       = fmtMoney(r.mtd_api_equiv, 0);
-  const daily = r.mtd_days_elapsed > 0 ? r.mtd_api_equiv / r.mtd_days_elapsed : 0;
-  el("roiMtdSub").textContent    = r.mtd_days_elapsed + " days · " + fmtMoney(daily, 0) + "/day avg";
+  const mtdApi = r.mtd_api_equiv + provSp("mtd");
+  el("roiMtd").textContent       = fmtMoney(mtdApi, 0);
+  const daily = r.mtd_days_elapsed > 0 ? mtdApi / r.mtd_days_elapsed : 0;
+  el("roiMtdSub").textContent    = T("roi.daysAvg", { d: r.mtd_days_elapsed, v: fmtMoney(daily, 0) });
   const claudeMonthly = effectiveMonthlyCost(r.claude_monthly, settings.claudeMonthlyOverride);
   const codexMonthly = effectiveMonthlyCost(r.codex_monthly, settings.codexMonthlyOverride);
   const subscriptions = claudeMonthly + codexMonthly;
   el("roiSubs").textContent      = fmtMoney(subscriptions, 0);
-  el("roiSubsBreakdown").textContent = fmtMoney(claudeMonthly, 0) + " Claude + " + fmtMoney(codexMonthly, 0) + " Codex";
+  el("roiSubsBreakdown").textContent = T("subs.breakdown", {
+    c: fmtMoney(claudeMonthly, 0),
+    x: fmtMoney(codexMonthly, 0),
+  });
 
   // ROI leverage:
   //  - "Now" view → MTD spend vs MTD-prorated sub (or full monthly if mode=monthly)
   //  - other views → period spend vs period-prorated sub (or full monthly if mode=monthly)
-  const leverageEquiv = isNow ? r.mtd_api_equiv : leftEquiv;
-  const leverageLabel = isNow ? "MTD" : (PERIOD_LABELS[currentPeriod] || "TODAY");
+  const leverageEquiv = isNow ? mtdApi : leftEquiv;
+  const leverageLabel = isNow ? T("period.mtd") : localPeriodLabel(currentPeriod);
 
   let leverageDenom = subscriptions; // legacy "monthly" mode
   if (settings.roiMode === "prorated") {
@@ -313,7 +331,9 @@ function render(snap) {
   const periodLeverage = leverageDenom > 0 ? leverageEquiv / leverageDenom : 0;
   el("roiLeverage").textContent = periodLeverage.toFixed(1) + "×";
   const periodSaved = Math.max(0, leverageEquiv - leverageDenom);
-  el("roiSaved").textContent = fmtMoney(periodSaved, 0) + " saved " + leverageLabel;
+  el("roiSaved").textContent = fmtMoney(periodSaved, 0) + " " + T("roi.saved") + " " + leverageLabel;
+
+  renderProviders(snap.providers || []);
 }
 
 async function refresh() {
@@ -326,12 +346,12 @@ async function refresh() {
   try {
     const snap = await invoke("get_snapshot", { refreshMs: settings.refreshMs });
     render(snap);
-    if (liveEl) liveEl.textContent = "LIVE";
+    if (liveEl) liveEl.textContent = T("live");
     // Refit window to content (handles freshness tag wrapping etc.)
     scheduleFitWindowToContent(30);
   } catch (err) {
     console.error("[usage-widget] snapshot error:", err);
-    if (liveEl) liveEl.textContent = "ERROR";
+    if (liveEl) liveEl.textContent = T("error");
   } finally {
     refreshInFlight = false;
     if (refreshQueued) {
@@ -466,29 +486,29 @@ function renderUpdateControls(info) {
   const download = el("btnDownloadUpdate");
   if (download) {
     download.style.display = info?.update_available && info.download_url ? "" : "none";
-    download.textContent = info?.asset_name ? "Download " + info.asset_name : "Open release";
+    download.textContent = info?.asset_name ? T("download.asset", { n: info.asset_name }) : T("download.open");
   }
   if (!info) return;
   if (info.update_available) {
-    renderUpdateStatus(`Update available: ${info.latest_version}`, "ready");
+    renderUpdateStatus(T("update.available", { v: info.latest_version }), "ready");
   } else if (info.latest_version) {
-    renderUpdateStatus(`Up to date: ${info.current_version}`, "ok");
+    renderUpdateStatus(T("update.upToDate", { v: info.current_version }), "ok");
   }
 }
 
 async function checkForUpdates(manual = false) {
   const btn = el("btnCheckUpdate");
   if (btn) btn.disabled = true;
-  renderUpdateStatus("Checking GitHub Releases...", "muted");
+  renderUpdateStatus(T("update.checking"), "muted");
   try {
     const info = await invoke("check_for_update");
     renderUpdateControls(info);
     if (manual && !info.update_available) {
-      flashSaved("✓ Current");
+      flashSaved(T("current"));
     }
   } catch (err) {
     console.error("[usage-widget] update check error:", err);
-    renderUpdateStatus("Update check failed", "error");
+    renderUpdateStatus(T("update.failed"), "error");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -530,6 +550,9 @@ function applySettings() {
   document.querySelectorAll(".theme-btn[data-compact-data-view]").forEach((b) => {
     b.setAttribute("data-active", String(settings.compactDataView) === b.dataset.compactDataView ? "true" : "false");
   });
+  document.querySelectorAll(".theme-btn[data-lang]").forEach((b) => {
+    b.setAttribute("data-active", b.dataset.lang === I18N.code ? "true" : "false");
+  });
   const claudeTierInput = el("optClaudeTier");
   if (claudeTierInput) claudeTierInput.value = settings.claudeTier;
   const codexTierInput  = el("optCodexTier");
@@ -561,11 +584,11 @@ function flashSaved(message = "✓ Saved") {
   }
   if (btn) {
     btn.classList.add("saved");
-    btn.textContent = "✓ Saved";
+    btn.textContent = T("saved");
     clearTimeout(flashSaved._b);
     flashSaved._b = setTimeout(() => {
       btn.classList.remove("saved");
-      btn.textContent = "Save";
+      btn.textContent = T("set.save");
     }, 1400);
   }
 }
@@ -645,6 +668,15 @@ function wireSettings() {
       ackPulse(btn);
     });
   });
+  document.querySelectorAll(".theme-btn[data-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      I18N.set(btn.dataset.lang);
+      applySettings();
+      if (lastSnapshot) render(lastSnapshot);
+      renderProviderSettings();
+      ackPulse(btn);
+    });
+  });
   el("btnCheckUpdate")?.addEventListener("click", () => checkForUpdates(true));
   el("btnDownloadUpdate")?.addEventListener("click", async () => {
     const url = lastUpdateInfo?.download_url || lastUpdateInfo?.release_url;
@@ -653,7 +685,7 @@ function wireSettings() {
       await invoke("open_update_url", { url });
     } catch (err) {
       console.error("[usage-widget] open update URL error:", err);
-      renderUpdateStatus("Could not open update link", "error");
+      renderUpdateStatus(T("update.cannotOpen"), "error");
     }
   });
   el("optClaudeTier")?.addEventListener("input", (e) => {
@@ -678,7 +710,7 @@ function wireSettings() {
     settings = normalizeSettings({});
     saveSettings(settings);
     applySettings();
-    flashSaved("✓ Reset");
+    flashSaved(T("reset"));
   });
   el("btnSaveSettings")?.addEventListener("click", () => {
     saveSettings(settings);
@@ -703,6 +735,135 @@ function setPeriod(period) {
   if (lastSnapshot) render(lastSnapshot);
 }
 
+// ── Provider (pay-as-you-go / subscription windows) cards ──
+function renderProviders(providers) {
+  const wrap = el("providerCards");
+  if (!wrap) return;
+  if (!providers || !providers.length) { wrap.style.display = "none"; return; }
+  wrap.style.display = "";
+  wrap.innerHTML = providers.map(providerCardHtml).join("");
+  scheduleFitWindowToContent(30);
+}
+
+function providerCardHtml(p) {
+  const fr = fmtAge(p.data_updated_at, p.data_source);
+  const tier = p.plan_label || "";
+  const isSub = p.kind === "subscription";
+  let body = "";
+  let stats = "";
+  if (p.status === "error") {
+    body = `<div class="freshness cold">${esc(T("provider.error"))}: ${esc(p.error || "")}</div>`;
+  } else if (isSub && p.windows) {
+    body = `<div class="ring-row">
+      ${ringSvg(`${p.id}-r`, p.color, p.windows.rolling?.used_percent, T("provider.rolling"), p.windows.rolling)}
+      ${ringSvg(`${p.id}-w`, p.color, p.windows.weekly?.used_percent, T("provider.weekly"), p.windows.weekly)}
+      ${ringSvg(`${p.id}-m`, p.color, p.windows.monthly?.used_percent, T("provider.monthly"), p.windows.monthly)}
+    </div>`;
+  } else if (p.balance) {
+    body = `<div class="balance-main">
+      <div class="balance-amt">${esc(fmtCurrency(p.balance.remaining, p.balance.currency))}</div>
+      <div class="balance-note">${esc(p.balance.note || "")}</div>
+      <div class="balance-ring">${ringSvgMini(`${p.id}-b`, p.color, p.balance.used_percent)}</div>
+    </div>`;
+  } else {
+    body = `<div class="freshness cold">${esc(T("provider.noKey"))}</div>`;
+  }
+  const per = p.periods?.[effectivePeriod(currentPeriod)] || p.periods?.today || p.periods?.mtd;
+  const spend = per?.api_equiv || 0;
+  const reqs = per?.requests || 0;
+  if (spend > 0 || reqs > 0) {
+    stats = `<div class="separator"></div><div class="stats-grid">
+      <div class="stat-row"><span class="k">${esc(T("provider.spendMtd"))}</span><span class="v">${fmtMoney(spend)}</span></div>
+      <div class="stat-row"><span class="k">${esc(T("provider.requests"))}</span><span class="v">${String(reqs)}</span></div>
+    </div>`;
+  }
+  return `<div class="card provider">
+    <h4>
+      <span class="swatch" style="background:${esc(p.color)}; box-shadow:0 0 6px ${esc(p.color)};"></span>
+      <span class="name">${esc(p.label)}</span>
+      ${tier ? `<span class="tier">${esc(tier)}</span>` : ""}
+    </h4>
+    <div class="freshness ${fr.cls}">${esc(fr.text)}</div>
+    ${body}
+    ${stats}
+  </div>`;
+}
+
+function ringSvg(id, color, pct, label, win) {
+  const clamped = Math.max(0, Math.min(100, pct || 0));
+  const off = RING_CIRCUMFERENCE * (1 - clamped / 100);
+  const reset = win?.resets_label ? `<span class="cap">${esc(T("cap.resets"))} ${esc(win.resets_label)}</span>` : "";
+  return `<div class="ring-mini">
+    <svg width="74" height="74" viewBox="0 0 74 74">
+      <circle cx="37" cy="37" r="30" stroke="rgba(255,255,255,0.08)" stroke-width="5.5" fill="none"/>
+      <circle cx="37" cy="37" r="30" stroke="${esc(color)}" stroke-width="5.5" fill="none"
+        stroke-dasharray="188" stroke-dashoffset="${off.toFixed(2)}" stroke-linecap="round" transform="rotate(-90 37 37)"/>
+      <text x="37" y="35" text-anchor="middle" fill="#F0EEE6" font-size="15" font-weight="600">${fmtPct(clamped)}</text>
+      <text x="37" y="48" text-anchor="middle" fill="#8a93a1" font-size="8">${esc(label)}</text>
+    </svg>${reset}
+  </div>`;
+}
+
+function ringSvgMini(id, color, pct) {
+  const clamped = Math.max(0, Math.min(100, pct || 0));
+  const off = RING_CIRCUMFERENCE * (1 - clamped / 100);
+  return `<svg width="74" height="74" viewBox="0 0 74 74">
+    <circle cx="37" cy="37" r="30" stroke="rgba(255,255,255,0.08)" stroke-width="5.5" fill="none"/>
+    <circle cx="37" cy="37" r="30" stroke="${esc(color)}" stroke-width="5.5" fill="none"
+      stroke-dasharray="188" stroke-dashoffset="${off.toFixed(2)}" stroke-linecap="round" transform="rotate(-90 37 37)"/>
+    <text x="37" y="35" text-anchor="middle" fill="#F0EEE6" font-size="15" font-weight="600">${fmtPct(clamped)}</text>
+  </svg>`;
+}
+
+// ── Provider settings (add / remove accounts) ──
+let providerVendors = [];
+async function renderProviderSettings() {
+  const list = el("providerList");
+  if (!list) return;
+  let cfg = { accounts: [] };
+  try { providerVendors = await invoke("get_provider_vendors"); } catch (err) { console.error("[usage-widget] vendors error:", err); }
+  try { cfg = await invoke("get_provider_config"); } catch (err) { console.error("[usage-widget] providers error:", err); }
+  const rows = (cfg.accounts || []).map((a) => {
+    const v = providerVendors.find((x) => x.id === a.vendor_id) || { name: a.vendor_id, color: "#888888" };
+    const hasKey = !!(a.api_key && a.api_key.length > 0);
+    return `<div class="provider-acct">
+      <span class="swatch" style="background:${esc(v.color)}; box-shadow:0 0 6px ${esc(v.color)};"></span>
+      <span class="name">${esc(a.label || v.name)}</span>
+      <span class="sub">${esc(v.name)} · ${esc(T(hasKey ? "provider.ok" : "provider.noKey"))}</span>
+      <button class="btn-secondary inline-action" data-del="${esc(a.id)}">${esc(T("provider.remove"))}</button>
+    </div>`;
+  }).join("");
+  const add = `<div class="provider-add">
+    <select id="pvVendor">${providerVendors.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join("")}</select>
+    <input id="pvLabel" placeholder="${esc(T("provider.label"))}" />
+    <input id="pvKey" type="password" placeholder="${esc(T("provider.apiKey"))}" />
+    <button class="btn-primary" id="pvAdd">${esc(T("provider.add"))}</button>
+  </div>`;
+  const empty = rows ? "" : `<div class="provider-empty">${esc(T("provider.noAccounts"))}</div>`;
+  list.innerHTML = rows + add + empty;
+  list.querySelectorAll("[data-del]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      try { await invoke("delete_provider_account", { id: b.dataset.del }); } catch (e) { console.error(e); }
+      renderProviderSettings();
+      if (lastSnapshot) render(lastSnapshot);
+    });
+  });
+  el("pvAdd")?.addEventListener("click", async () => {
+    const v = el("pvVendor").value;
+    const label = el("pvLabel").value.trim();
+    const key = el("pvKey").value.trim();
+    if (!key) return;
+    const id = v + ":" + Date.now();
+    try {
+      await invoke("save_provider_account", {
+        acct: { id, vendor_id: v, label, api_key: key, platform_token: "", access_key: "", secret_key: "", base_url: "", budget: null, budget_reset_day: null, enabled: true },
+      });
+    } catch (e) { console.error(e); }
+    renderProviderSettings();
+    if (lastSnapshot) render(lastSnapshot);
+  });
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   el("btnExpand")?.addEventListener("click", expand);
   el("pill")?.addEventListener("dblclick", expand);
@@ -725,6 +886,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   wireSettings();
   applySettings(); // sets theme + opacity + interval timer from stored settings
+  renderProviderSettings();
 
   void restoreViewMode();
   refresh();

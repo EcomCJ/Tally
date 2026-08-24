@@ -15,6 +15,7 @@ mod history;
 mod oauth_errors;
 mod plans;
 mod pricing;
+mod provider;
 mod snapshot;
 mod updater;
 
@@ -248,6 +249,26 @@ fn restore_or_pin(window: &WebviewWindow) -> tauri::Result<()> {
     pin_top_right(window)
 }
 
+#[tauri::command]
+fn get_provider_vendors() -> Vec<provider::VendorInfo> {
+    provider::VENDORS.to_vec()
+}
+
+#[tauri::command]
+fn get_provider_config() -> Result<provider::ProviderConfig, String> {
+    Ok(provider::masked_config())
+}
+
+#[tauri::command]
+fn save_provider_account(acct: provider::AccountConfig) -> Result<(), String> {
+    provider::upsert_account(acct).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_provider_account(id: String) -> Result<(), String> {
+    provider::delete_account(&id).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -263,6 +284,10 @@ pub fn run() {
             check_for_update,
             open_update_url,
             set_shell_visibility,
+            get_provider_vendors,
+            get_provider_config,
+            save_provider_account,
+            delete_provider_account,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main").expect("main window missing");

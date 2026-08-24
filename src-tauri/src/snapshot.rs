@@ -11,6 +11,10 @@ pub struct UsageSnapshot {
     pub codex: Option<BrandSnapshot>,
     pub claude_available: bool,
     pub codex_available: bool,
+    /// Pay-as-you-go balance / subscription-window providers (opencode Go,
+    /// DeepSeek, Kimi, SiliconFlow, StepFun, OpenAI, ...). Empty when none
+    /// configured. Rendered as additional cards alongside Claude/Codex.
+    pub providers: Vec<crate::provider::ProviderSnapshot>,
     pub roi: RoiBlock,
     pub updated_at: DateTime<Utc>,
 }
@@ -53,21 +57,21 @@ pub struct ExtraUsageView {
     pub currency: String,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Serialize, Default, Clone)]
 pub struct PeriodView {
     pub tokens: TokenBreakdown,
     pub requests: u64,
     pub api_equiv: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct WindowState {
     pub used_percent: f64,
     pub resets_at: Option<DateTime<Utc>>,
     pub resets_label: String,
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Serialize, Default, Clone)]
 pub struct TokenBreakdown {
     pub input: u64,
     pub output: u64,
@@ -332,6 +336,7 @@ pub fn build(refresh_ms: u64) -> Result<UsageSnapshot> {
         codex: codex_snap,
         claude_available,
         codex_available,
+        providers: crate::provider::collect(refresh_ms),
         roi,
         updated_at: now,
     })
