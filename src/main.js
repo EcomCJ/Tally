@@ -845,7 +845,7 @@ async function renderProviderSettings() {
     b.addEventListener("click", async () => {
       try { await invoke("delete_provider_account", { id: b.dataset.del }); } catch (e) { console.error(e); }
       renderProviderSettings();
-      if (lastSnapshot) render(lastSnapshot);
+      refresh();
     });
   });
   el("pvAdd")?.addEventListener("click", async () => {
@@ -860,7 +860,7 @@ async function renderProviderSettings() {
       });
     } catch (e) { console.error(e); }
     renderProviderSettings();
-    if (lastSnapshot) render(lastSnapshot);
+    refresh();
   });
 }
 
